@@ -89,22 +89,23 @@ export function createMusicPlayer({AudioContextClass=globalThis.AudioContext,loa
   const supported=Boolean(AudioContextClass);
   /** @type {AudioContext|null} */
   let ctx=null;
-  /** @type {Record<'master'|'music'|'ambience'|'effects'|'ui'|'musicDuck'|'ambienceDuck'|'uiDuck',GainNode>|null} */
+  /** @type {Record<'master'|'music'|'ambience'|'effects'|'ui'|'typing'|'musicDuck'|'ambienceDuck'|'uiDuck',GainNode>|null} */
   let gains=null;
-  let volumes={master:1,music:0.7,ambience:0.6,effects:0.8,ui:0.5},ducked=false;
+  let volumes={master:1,music:0.7,ambience:0.6,effects:0.8,ui:0.5,typing:0.6},ducked=false;
   // Decoded audio: the few loops last asked for, and more of the short effects.
   /** @type {Record<'loops'|'effects',Map<string,Promise<AudioBuffer>>>} */
   const caches={loops:new Map(),effects:new Map()};
   function context() {
     if(ctx)return ctx;
     ctx=new AudioContextClass();
-    const names=['master','music','ambience','effects','ui','musicDuck','ambienceDuck','uiDuck'];
+    const names=['master','music','ambience','effects','ui','typing','musicDuck','ambienceDuck','uiDuck'];
     const g=Object.fromEntries(names.map(name=>[name,/** @type {AudioContext} */(ctx).createGain()]));
     g.master.connect(ctx.destination);
     g.music.connect(g.musicDuck).connect(g.master);
     g.ambience.connect(g.ambienceDuck).connect(g.master);
     g.effects.connect(g.master);
     g.ui.connect(g.uiDuck).connect(g.master);
+    g.typing.connect(g.master);
     gains=/** @type {any} */(g);applyVolumes(0);
     return ctx;
   }
@@ -112,7 +113,7 @@ export function createMusicPlayer({AudioContextClass=globalThis.AudioContext,loa
   function applyVolumes(time=0.08) {
     if(!ctx||!gains)return;
     const now=ctx.currentTime;
-    for(const name of /** @type {const} */(['master','music','ambience','effects','ui']))gains[name].gain.setTargetAtTime(volumes[name],now,time);
+    for(const name of /** @type {const} */(['master','music','ambience','effects','ui','typing']))gains[name].gain.setTargetAtTime(volumes[name],now,time);
     for(const name of /** @type {const} */(['music','ambience','ui']))
       gains[`${name}Duck`].gain.setTargetAtTime(ducked?DUCK[name]:1,now,ducked?0.15:0.4);
   }
@@ -128,9 +129,12 @@ export function createMusicPlayer({AudioContextClass=globalThis.AudioContext,loa
     while(cache.size>(kind==='loops'?LOOPS:EFFECTS)){const oldest=cache.keys().next().value;if(oldest===undefined)break;cache.delete(oldest);}
     return found;
   }
-  const resume=()=>{if(ctx?.state==='suspended'&&!document.hidden)void ctx.resume().catch(()=>{});};
-  if(supported) {
-    for(const type of ['pointerdown','keydown'])window.addEventListener(type,resume,{capture:true,passive:true});
+  const resume=()=>{
+    const hidden=typeof document!=='undefined'&&document.hidden;
+    if(ctx&&ctx.state!=='running'&&ctx.state!=='closed'&&!hidden)void ctx.resume().catch(()=>{});
+  };
+  if(supported&&typeof window!=='undefined'&&typeof document!=='undefined') {
+    for(const type of ['pointerdown','touchend','click','keydown'])window.addEventListener(type,resume,{capture:true,passive:true});
     document.addEventListener('visibilitychange',()=>{
       if(!ctx)return;
       if(document.hidden)void ctx.suspend().catch(()=>{});else resume();
@@ -195,11 +199,23 @@ export function createMusicPlayer({AudioContextClass=globalThis.AudioContext,loa
       const audio=context();resume();
       if(gains)draw(audio,gains.ui);
     },
+    /** Hands a typing sound the context and its channel to draw into (src/ui/typing-sounds.js). @param {(audio:AudioContext,channel:AudioNode)=>void} draw */
+    typing(draw) {
+      if(!supported)return;
+      const audio=context();resume();
+      if(gains)draw(audio,gains.typing);
+    },
+    /** Prepares and returns the shared AudioContext so voice playback reuses the unlocked audio session. */
+    audioContext() {
+      if(!supported)return null;
+      const audio=context();resume();
+      return audio;
+    },
     /** Loads a track or ambience that will play soon. @param {string|null} src */
     preload(src) {if(supported&&src&&ctx)void buffer(src,'loops').catch(()=>{});},
     /** Loads an effect that will play soon. @param {string|null} src */
     preloadEffect(src) {if(supported&&src&&ctx)void buffer(src,'effects').catch(()=>{});},
-    /** Volumes 0–1. @param {{master:number,music:number,ambience?:number,effects?:number,ui?:number}} value */
+    /** Volumes 0–1. @param {{master:number,music:number,ambience?:number,effects?:number,ui?:number,typing?:number}} value */
     setVolumes(value) {volumes={...volumes,...value};applyVolumes();},
     /** Lowers music, ambience and interface sounds while a voice speaks. @param {boolean} on */
     duck(on) {if(ducked===on)return;ducked=on;applyVolumes();},

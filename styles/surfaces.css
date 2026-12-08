@@ -230,6 +230,14 @@ dialog::backdrop {
   color: var(--bg);
 }
 
+.setting-fold-head {
+  color: var(--muted);
+}
+
+.setting-fold-head:hover, .setting-fold[open] > .setting-fold-head {
+  color: var(--text);
+}
+
 .settings-sample {
   background-color: var(--panel);
   box-shadow: 0 0 0 1px var(--line), var(--shadow);

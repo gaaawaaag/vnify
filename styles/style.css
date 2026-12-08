@@ -1617,6 +1617,9 @@ button:is(:hover, :focus-visible) > .icon-back {
   font-size: var(--font-size);
   line-height: var(--reading-line-height);
   letter-spacing: var(--reading-tracking);
+  /* Keep glyph spacing identical before and after settleText() collapses per-character typing spans. */
+  font-kerning: none;
+  font-variant-ligatures: none;
   min-height: calc(2em * var(--reading-line-height));
   color: var(--text);
 }
@@ -1637,6 +1640,31 @@ button:is(:hover, :focus-visible) > .icon-back {
 #reader:not(.document-mode) #text.is-scrolled {
   -webkit-mask-image: linear-gradient(180deg, transparent, #000 14px);
   mask-image: linear-gradient(180deg, transparent, #000 14px);
+}
+
+/* Pre-laid-out glyphs reserve final line breaks so words never jump lines mid-typing, then fade in smoothly. */
+.typing-unrevealed {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.typing-glyph {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.typing-glyph.is-shown {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity .09s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing-glyph.is-shown {
+    transition: none;
+  }
 }
 
 .reading-card.dialogue {
@@ -2212,6 +2240,13 @@ select {
   overflow: hidden;
 }
 
+/* Give the dialogue band its own compositing layer above #standing-portrait; without it, WebKit on iOS briefly
+ * paints animating standing figures in front of the scrim and speaker name during a speaker switch. */
+#reader:not(.document-mode) #reading-stack {
+  isolation: isolate;
+  transform: translateZ(0);
+}
+
 #reader:not(.document-mode) #reading-stack::before {
   content: "";
   position: absolute;
@@ -2236,6 +2271,7 @@ select {
   position: absolute;
   inset: 0;
   z-index: 0;
+  transform: translateZ(0);
   background: linear-gradient(180deg, rgb(var(--shadow-rgb) / calc(var(--dialogue-alpha) * .55)), transparent 160px);
   pointer-events: none;
 }
@@ -2508,6 +2544,8 @@ select {
   position: absolute;
   inset: 0;
   z-index: 0;
+  isolation: isolate;
+  transform: translateZ(0);
   container-type: size;
   overflow: hidden;
   pointer-events: none;

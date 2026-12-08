@@ -6,7 +6,7 @@
 
 export const VOICE_LIBRARY_VERSION=1;
 export const FISH_MODELS=['s2.1-pro-free','s2.1-pro'];
-export const ELEVENLABS_MODELS=['eleven_multilingual_v2','eleven_flash_v2_5','eleven_v3'];
+export const ELEVENLABS_MODELS=['eleven_v4','eleven_v4_turbo','eleven_v3','eleven_multilingual_v2','eleven_flash_v2_5'];
 export const GEMINI_TTS_MODELS=['gemini-3.8-flash-tts','gemini-3.8-flash-lite-tts'];
 export const VOICE_PROVIDERS=['fish','elevenlabs','gemini'];
 export const VOICE_ORIGINS=['public','designed'];

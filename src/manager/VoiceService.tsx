@@ -8,7 +8,7 @@ import {text} from './text';
 const t = text.voices;
 const MODELS = {
   fish: ['s2.1-pro-free', 's2.1-pro'],
-  elevenlabs: ['eleven_multilingual_v2', 'eleven_flash_v2_5', 'eleven_v3'],
+  elevenlabs: ['eleven_v4', 'eleven_v4_turbo', 'eleven_v3', 'eleven_multilingual_v2', 'eleven_flash_v2_5'],
   gemini: ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'],
 } as const;
 const short = (ref: string) => ref.length > 12 ? `${ref.slice(0, 4)}…${ref.slice(-4)}` : ref;

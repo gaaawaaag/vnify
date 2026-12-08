@@ -124,6 +124,29 @@
   text-decoration-color: currentColor;
 }
 
+/* While a note or term is still typing, draw its underline only under revealed glyphs so it never previews the hidden tail. */
+:is(.annotation-mention,.term-mention).typing-partial {
+  text-decoration: none;
+}
+
+.annotation-mention.typing-partial > .typing-glyph.is-shown,
+.term-mention.typing-partial > .typing-glyph.is-shown {
+  text-decoration: underline dashed;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: .22em;
+}
+
+.term-mention.typing-partial > .typing-glyph.is-shown {
+  text-decoration-style: dotted;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: .28em;
+}
+
+:is(.annotation-mention,.term-mention).typing-partial:is(:hover,:focus-visible) > .typing-glyph.is-shown {
+  text-decoration-color: currentColor;
+}
+
 .annotation-hover {
   max-width: min(380px,calc(100vw - 24px));
 }
@@ -1181,12 +1204,16 @@ body:is(.cast-open,.stage-panel-open) :is(header,.reader-top,.reader-bottom,#sce
   opacity: .3;
 }
 
-/* Two choices side by side; the chosen one is lit. */
+/* Two or three choices side by side; the chosen one is lit. */
 .setting-choice {
   display: grid;
   grid-template-columns: 1fr 1fr;
   padding: 3px;
   border-radius: 8px;
+}
+
+.setting-choice.is-three {
+  grid-template-columns: repeat(3, 1fr);
 }
 
 .setting-choice button {
@@ -1197,6 +1224,53 @@ body:is(.cast-open,.stage-panel-open) :is(header,.reader-top,.reader-bottom,#sce
   font: 14px var(--ui-font);
   letter-spacing: .06em;
   text-shadow: none;
+}
+
+.setting-choice.is-three button {
+  padding: 8px 6px;
+}
+
+.setting-fold-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 46px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.setting-fold-head::-webkit-details-marker {
+  display: none;
+}
+
+.setting-fold-head > span:first-child {
+  font-size: 16px;
+  line-height: 1.3;
+  letter-spacing: .12em;
+}
+
+:root[lang="en"] .setting-fold-head > span:first-child {
+  letter-spacing: .02em;
+}
+
+.setting-fold-mark {
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform .16s ease;
+}
+
+.setting-fold[open] > .setting-fold-head .setting-fold-mark {
+  transform: rotate(-135deg);
+}
+
+.setting-fold-body {
+  padding-top: 2px;
 }
 
 .settings-sample {
@@ -1232,9 +1306,12 @@ body:is(.cast-open,.stage-panel-open) :is(header,.reader-top,.reader-bottom,#sce
   margin: 0;
   font: var(--font-size) / var(--reading-line-height) var(--reading-font);
   letter-spacing: var(--reading-tracking);
+  /* Match #text so the live typing preview does not shift width when glyphs settle. */
+  font-kerning: none;
+  font-variant-ligatures: none;
 }
 
-#settings-sample-text span {
+#settings-sample-text > span {
   display: block;
 }
 
@@ -1278,7 +1355,7 @@ body:is(.cast-open,.stage-panel-open) :is(header,.reader-top,.reader-bottom,#sce
   .setting-row.is-wide {
     grid-template-columns: 98px minmax(0, 1fr);
   }
-  .setting-row > span:first-child {
+  .setting-row > span:first-child, .setting-fold-head > span:first-child {
     font-size: 15px;
     letter-spacing: .02em;
   }

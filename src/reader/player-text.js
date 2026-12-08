@@ -32,7 +32,7 @@ const TEXT={ja:JA,'zh-Hant':HANT,en:{
   '细节特写':'Close-up','放大细节特写':'Enlarge close-up','放大':'Enlarge','收起细节特写':'Collapse close-up','收起':'Collapse',
   '展开细节特写':'Expand close-up','展开':'Expand',
   '心声':'Thought','回忆':'Memory','梦境':'Dream','资料':'Document',
-  '隐藏对话框':'Hide text box','隐藏对话框（↓）':'Hide text box (↓)','历史':'History','历史（H）':'History (H)','朗读（V）':'Read aloud (V)',
+  '隐藏对话框':'Hide text box','隐藏对话框（↓）':'Hide text box (↓)','历史':'History','历史（H）':'History (H)','朗读（V）':'Read aloud (V)','文字声音':'Text audio','文字声音（V）':'Text audio (V)',
   '自动播放':'Auto','自动播放（A）':'Auto (A)','继续':'Continue','阅读历史':'Reading history','返回':'Back',
   '保存中…':'Saving…','进度已保存':'Progress saved','未能保存':'Not saved','作品已更新':'Updated',
   '书架存储不可用，当前仍可试读；关闭后进度可能丢失。':'Shelf storage is unavailable. You can keep reading, but your place may be lost when you close the page.',
@@ -68,6 +68,7 @@ const TEXT={ja:JA,'zh-Hant':HANT,en:{
   '环境音音量':'Ambience volume','音效音量':'Effects volume','界面音效音量':'Interface sounds volume',
   '致谢':'Credits','关闭致谢':'Close credits','原作':'Original','说明':'Notice','图像':'Images','音乐':'Music','音效':'Sound effects','语音':'Voices','制作':'Made with','链接':'Link',
   '朗读':'Read aloud','台词':'Dialogue','台词与旁白':'Dialogue and narration','语音音量':'Voice volume','语速':'Voice speed','旁白':'Narrator','默认':'Default',
+  '关':'Off','出字音':'Blips','发声范围':'Applies to','出字音音量':'Blips volume','朗读服务':'Speech services',
 }};
 
 /* Typing pace: an English word takes about as many characters as a Chinese phrase takes, so English types two characters

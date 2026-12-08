@@ -13,7 +13,8 @@ const fishApi = () => process.env.VNIFY_FISH_API || 'https://api.fish.audio';
 const elevenApi = () => process.env.VNIFY_ELEVENLABS_API || 'https://api.elevenlabs.io';
 const geminiApi = () => process.env.VNIFY_GEMINI_API || 'https://generativelanguage.googleapis.com';
 export const FISH_MODELS = ['s2.1-pro-free', 's2.1-pro', 's2-pro', 'drama-3'];
-export const ELEVENLABS_MODELS = ['eleven_multilingual_v2', 'eleven_flash_v2_5', 'eleven_v3'];
+export const ELEVENLABS_MODELS = ['eleven_v4', 'eleven_v4_turbo', 'eleven_v3', 'eleven_multilingual_v2', 'eleven_flash_v2_5'];
+const ELEVENLABS_SPEED_MODELS = new Set(['eleven_multilingual_v2', 'eleven_flash_v2_5']);
 export const GEMINI_TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
 const TEXT_LIMIT = 2000, STYLE_LIMIT = 200, CONCURRENT = 4;
 const LANGUAGE = /^[A-Za-z0-9_-]{1,35}$/, VOICE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -31,11 +32,13 @@ export function fishRequest(value) {
   };
 }
 
-/** The request ElevenLabs receives: its speed range is narrower (0.7–1.2). @param {any} value @param {string} model */
+/** The request ElevenLabs receives: v2/v2.5 accept voice_settings.speed (0.7–1.2); v3/v4 ignore it and use client playbackRate.
+ * @param {any} value @param {string} model */
 export function elevenRequest(value, model) {
   const { text, reference_id: voice, prosody } = fishRequest(value);
   if (!voice) throw fail(400, '音色 ID 无效。');
-  return { voice, body: { text, model_id: model, voice_settings: { speed: Math.min(1.2, Math.max(0.7, prosody.speed)) } } };
+  const settings = ELEVENLABS_SPEED_MODELS.has(model) ? { voice_settings: { speed: Math.min(1.2, Math.max(0.7, prosody.speed)) } } : {};
+  return { voice, body: { text, model_id: model, ...settings } };
 }
 
 /** The request Gemini TTS receives: verbatim text with optional part-level delivery style, using a prebuilt voice.

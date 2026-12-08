@@ -6,7 +6,7 @@ import {variantAt,statureOf} from '../core/variants.js';
 import { parseScript } from '../core/parser.js';
 import { characterColor } from '../core/colors.js';
 import {ReaderState, prepareReading} from '../reader/reader-state.js';
-import {createReaderStore} from '../reader/reader-store.js';
+import {createReaderStore,GEMINI_TTS_MODELS} from '../reader/reader-store.js';
 import { createCastPanel } from './cast-panel.js';
 import {termsAt} from '../reader/character-data.js';
 import { createCharacterHover } from './character-hover.js';
@@ -37,9 +37,10 @@ import {filesOfArchive,filesOfFolder,filesOfText,inspectFiles,uploadBook} from '
 import {t,listText,setTextLanguage,translateInterface,typingInterval,readingMs} from '../reader/player-text.js';
 import {speechOf,deliveryOf,speechLang,castFor,servicesOf,CLOUD_SERVICES} from '../reader/speech.js';
 import {createVoicePlayer} from './voice-player.js';
-import {createFishVoice} from './fish-voice.js';
+import {createFishVoice,speechErrorKey} from './fish-voice.js';
 import {createMusicPlayer} from './music-player.js';
 import {createUiSounds} from './ui-sounds.js';
+import {createTypingSounds} from './typing-sounds.js';
 import {musicAt,nextMusic} from '../core/music.js';
 import {ambienceAt,effectsAt,upcomingEffects} from '../core/sounds.js';
 const reader=new ReaderState();
@@ -56,8 +57,10 @@ document.addEventListener('pointerdown',()=>{document.documentElement.dataset.in
 document.addEventListener('keydown',()=>{document.documentElement.dataset.input='keyboard';},true);
 // Moves into the text after each unit's last character, so it is kept by reference while detached.
 const advanceHint=$('advance-hint');
-let timer, autoTimer, toastTimer, saveTimer;
-let saved=null, textRuns=[], introTimer, introVersion=0, titleVersion=0;
+let timer, settleTimer, autoTimer, toastTimer, saveTimer;
+let saved=null, textRuns=[], typingGlyphs=[], introTimer, introVersion=0, titleVersion=0;
+const TYPING_SETTLE_MS=120;
+const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
 const titleScreen=createTitleScreen();
 const endCard=createEndCard({
   onSave:value=>library.saveReview(shelfKey,deviceId,value),
@@ -121,17 +124,36 @@ function saveSessions() {
 }
 setInterval(saveSessions,60_000);
 for(const type of ['pointerdown','keydown','wheel'])window.addEventListener(type,noteReading,{capture:true,passive:true});
-function stopTimers() { clearTimeout(timer); clearTimeout(autoTimer); endIntro(); }
+function stopTimers() {
+  clearTimeout(timer);
+  clearTimeout(settleTimer);
+  clearTimeout(autoTimer);
+  typingSounds.stop();
+  endIntro();
+}
 /* Reading aloud (docs/dev/audio.md): a line is spoken once when it is shown, and leaving it stops the voice. With auto
  * play on, a spoken line moves on a moment after its voice ends; a line without a voice waits the set delay. */
 const voicePlayer=createVoicePlayer(),VOICE_GAP=700;
 const voiceState={unitId:null,state:null};
 // The music dips while a voice speaks; only the latest line lifts it again.
 let duckToken=0;
-// Each speech service speaks through its own pass-on route on the shelf.
+/* Music follows the position (docs/dev/audio.md): the track of the last cue at or before the line, from the open
+ * package's audio; a track without a file, or no book, is silence. The next track ahead starts loading early. */
+const musicPlayer=createMusicPlayer();
+// Prepare and unlock the shared AudioContext on the first title-screen or reader interaction so typing sounds work from line 1.
+for(const type of ['pointerdown','keydown']) {
+  window.addEventListener(type,()=>{if(!$('reader').hidden||!$('title-screen').hidden)musicPlayer.audioContext();},{capture:true,passive:true});
+}
+// Each speech service speaks through its own pass-on route on the shelf, reusing the unlocked Web Audio session.
 const markWaiting=waiting=>$('voice-toggle').classList.toggle('is-waiting',waiting);
-const cloudVoices=Object.fromEntries(CLOUD_SERVICES.map(service=>[service,createFishVoice({endpoint:`/api/tts/${service}`,
-  clientSpeed:service==='gemini',onWaiting:markWaiting})]));
+const ELEVENLABS_SERVER_SPEED_MODELS=new Set(['eleven_multilingual_v2','eleven_flash_v2_5']);
+const cloudVoices=Object.fromEntries(CLOUD_SERVICES.map(service=>[service,createFishVoice({
+  endpoint:`/api/tts/${service}`,
+  clientSpeed:service==='gemini'?true:service==='elevenlabs'?(model=>!ELEVENLABS_SERVER_SPEED_MODELS.has(model)):false,
+  fallbackModels:service==='gemini'?GEMINI_TTS_MODELS:[],
+  audioContext:()=>musicPlayer.audioContext(),
+  onWaiting:markWaiting,
+})]));
 const stopCloud=()=>{for(const player of Object.values(cloudVoices))player.stop();};
 // A service's voice speaks when this browser has its key; a failure is shown once and the line falls back to the
 // browser voice.
@@ -156,23 +178,24 @@ function speakLine(line) {
   const spoken=!cloud?browser():cloudVoices[cloud.provider].speak(line.text,cloud.options,level).then(result=>{
     if(typeof result==='string')return result;
     const message=t('朗读失败：{m}',{m:result.message});
-    if(!shownSpeechErrors.has(message)){shownSpeechErrors.add(message);toast(message);}
+    const key=speechErrorKey(message);
+    if(!shownSpeechErrors.has(key)){shownSpeechErrors.add(key);toast(message);}
     return own===duckToken?browser():'cancel';
   });
   void spoken.then(()=>{if(own===duckToken)musicPlayer.duck(false);});
   return spoken;
 }
+// The active TTS scope when reading aloud is chosen, or 'off' when silent or using typing sounds.
+const voiceMode=()=>settings.speechMode==='voice'?settings.speechScope:'off';
 // The next spoken line in a service's voice is asked for while this one plays.
 function prefetchVoice() {
-  const next=reader.story?.units[reader.index+1],line=next&&speechOf(next,settings.voice);
+  const next=reader.story?.units[reader.index+1],line=next&&speechOf(next,voiceMode());
   const cloud=line&&deliveryAt(line).cloud;
   if(cloud)cloudVoices[cloud.provider].prefetch(line.text,cloud.options);
 }
-/* Music follows the position (docs/dev/audio.md): the track of the last cue at or before the line, from the open
- * package's audio; a track without a file, or no book, is silence. The next track ahead starts loading early. */
-const musicPlayer=createMusicPlayer();
-// Interface sounds (src/ui/ui-sounds.js) belong to the player: only while the reader is on screen.
+// Interface sounds (src/ui/ui-sounds.js) and typing sounds (src/ui/typing-sounds.js) belong to the player.
 const uiSounds=createUiSounds({mixer:musicPlayer,isActive:()=>!$('reader').hidden});
+const typingSounds=createTypingSounds({mixer:musicPlayer});
 const trackSource=track=>{const audio=opened?.audio,id=track&&audio?.bindings.tracks[track];return id?audio.files[id]?.src??null:null;};
 // Ambience follows the position the same way (the block's own, else its place's); effects play once, reading forward.
 const soundSource=sound=>{const audio=opened?.audio,id=sound&&audio?.bindings.sounds?.[sound];return id?audio.files[id]?.src??null:null;};
@@ -199,10 +222,12 @@ function voiceUnit() {
   const u=reader.story?.units[reader.index];
   if(!u||voiceState.unitId===u.id)return;
   voicePlayer.stop();stopCloud();voiceState.unitId=u.id;voiceState.state=null;
-  const line=speechOf(u,settings.voice);
+  const line=speechOf(u,voiceMode());
   if(!line)return;
-  voiceState.state='speaking';prefetchVoice();
-  void speakLine(line).then(result=>{
+  voiceState.state='speaking';
+  const spoken=speakLine(line);
+  prefetchVoice();
+  void spoken.then(result=>{
     if(voiceState.unitId!==u.id||voiceState.state!=='speaking')return;
     voiceState.state=result==='end'?'done':null;
     if(reader.textComplete)scheduleAuto();
@@ -224,24 +249,79 @@ function scheduleAuto() {
   const reading = settings.speed === 0 ? readingMs(reader.glyphs.length) : 0;
   autoTimer = setTimeout(() => move(1), voiced === 'done' ? VOICE_GAP : settings.delay * 1000 + reading);
 }
+function settleText() {
+  clearTimeout(settleTimer);
+  for (const run of textRuns) {
+    if (!run.glyphNodes) continue;
+    run.node.textContent = run.glyphs.join('');
+    run.node.classList.remove('typing-unrevealed', 'typing-partial');
+    if (run.interactive) run.node.tabIndex = 0;
+    run.glyphNodes = null;
+    run.shown = run.glyphs.length;
+  }
+  typingGlyphs = [];
+}
+// While typing, scroll only as far as the current glyph so pre-laid-out hidden lines below do not pull visible text off screen.
+function scrollText(frontier) {
+  const text = $('text');
+  if (reader.isDocument || text.scrollHeight <= text.clientHeight) {
+    markTextScroll();
+    return;
+  }
+  if (!frontier || reader.visible >= reader.glyphs.length) {
+    text.scrollTop = text.scrollHeight;
+    markTextScroll();
+    return;
+  }
+  const box = text.getBoundingClientRect();
+  const rect = frontier.getBoundingClientRect();
+  if (rect.height > 0) {
+    const lineHeight = Number.parseFloat(getComputedStyle(text).lineHeight) || rect.height;
+    const leading = Math.max(0, (lineHeight - rect.height) / 2);
+    if (rect.bottom + leading > box.bottom + 1) text.scrollTop += Math.ceil(rect.bottom + leading - box.bottom);
+    else if (rect.top - leading < box.top - 1) text.scrollTop -= Math.ceil(box.top - (rect.top - leading));
+  }
+  markTextScroll();
+}
 function typeStep() {
-  reader.typeStep(); paintText();
-  if (reader.visible < reader.glyphs.length) timer = setTimeout(typeStep, typingInterval(settings.speed));
-  else {playEffects('shown');scheduleAuto();}
+  reader.typeStep();
+  if (settings.speechMode === 'typing' && settings.speed) typingSounds.step(reader.glyphs, reader.visible);
+  paintText();
+  if (reader.visible < reader.glyphs.length) {
+    timer = setTimeout(typeStep, typingInterval(settings.speed));
+  } else {
+    if (typingGlyphs.length) {
+      if (reducedMotion.matches) settleText();
+      else settleTimer = setTimeout(settleText, TYPING_SETTLE_MS);
+    }
+    playEffects('shown');
+    scheduleAuto();
+  }
 }
 function paintText() {
-  let remaining = reader.visible;
-  for (const run of textRuns) {
-    if (run.retained) { run.node.textContent=run.glyphs.join('');run.node.hidden=false;continue; }
-    run.node.textContent = run.glyphs.slice(0, Math.max(0, remaining)).join('');
-    run.node.hidden=!run.node.textContent;
-    remaining -= run.glyphs.length;
+  if (typingGlyphs.length) {
+    let remaining = reader.visible;
+    for (const run of textRuns) {
+      if (run.retained || !run.glyphNodes) continue;
+      const target = Math.max(0, Math.min(run.glyphs.length, remaining));
+      remaining -= run.glyphs.length;
+      if (target !== run.shown) {
+        for (let i = run.shown; i < target; i++) run.glyphNodes[i].classList.add('is-shown');
+        run.shown = target;
+        run.node.classList.toggle('typing-unrevealed', target === 0 && run.glyphs.length > 0);
+        run.node.classList.toggle('typing-partial', target > 0 && target < run.glyphs.length);
+        if (run.interactive) {
+          if (target > 0) run.node.tabIndex = 0;
+          else run.node.removeAttribute('tabindex');
+        }
+      }
+    }
   }
   advanceHint.style.visibility = reader.visible >= reader.glyphs.length && !reader.intro ? 'visible' : 'hidden';
-  // Past its height limit the dialogue scrolls its text as it types.
-  const text=$('text');
-  if(!reader.isDocument&&text.scrollHeight>text.clientHeight)text.scrollTop=text.scrollHeight;
-  markTextScroll();
+  const frontier = typingGlyphs.length
+    ? typingGlyphs[Math.min(Math.max(0, reader.visible - 1), typingGlyphs.length - 1)]
+    : null;
+  scrollText(frontier);
   updateCharacterLinks();
 }
 function endIntro() {
@@ -255,11 +335,24 @@ function startText() {
   endIntro();voiceUnit();playEffects('enter');
   void backgroundPanel.render({scope:'scene',animate:motion});
   if(reader.isDocument){$('reading-body').scrollTop=reader.documentScrollTop;completeText();}
-  else if (settings.speed) typeStep(); else completeText();
+  else if (settings.speed) {
+    if (typingGlyphs.length) void $('text').offsetWidth;
+    if (settings.speechMode === 'typing') typingSounds.beginUnit(reader.story.units[reader.index], settings.speechScope);
+    else typingSounds.stop();
+    typeStep();
+  }
+  else completeText();
 }
 function completeText() {
-  clearTimeout(timer); endIntro();void backgroundPanel.render({scope:'scene',animate:motion});reader.completeText(); paintText();
-  playEffects('shown');scheduleAuto();
+  clearTimeout(timer);
+  typingSounds.stop();
+  endIntro();
+  void backgroundPanel.render({scope:'scene',animate:motion});
+  reader.completeText();
+  settleText();
+  paintText();
+  playEffects('shown');
+  scheduleAuto();
 }
 async function playIntro() {
   const token=++introVersion,intro=reader.intro,u=reader.story.units[reader.index];
@@ -296,6 +389,7 @@ function render(mode = 'forward', previousIndex = null) {
   if(mode==='forward')effectsDue={index:reader.index,enter:true,shown:true};
   else if(effectsDue?.index!==reader.index)effectsDue=null;
   const instant=!['forward','start'].includes(mode);
+  const animate=Boolean(settings.speed&&!instant&&!reader.isDocument);
   motion=settings.effects&&!instant;
   $('welcome').hidden = true; $('reader').hidden = false;
   $('book-title').textContent = reader.story.book.title; $('chapter-title').textContent = u.chapter.title;
@@ -328,13 +422,17 @@ function render(mode = 'forward', previousIndex = null) {
   $('source-info').textContent = `${u.block.id} · 第 ${u.line} 行 · 来源 ${u.source.join(', ') || '未标注'}`;
   $('source-info').hidden = !settings.debug;
   $('stage').scrollTop = 0;$('card').scrollTop = 0;
-  buildText(authoredPage,displayRuns);
+  buildText(authoredPage,displayRuns,animate);
   $('card').hidden = Boolean(reader.intro); $('reading-stack').hidden=Boolean(reader.intro); paintText();
   syncContext();
   displayedUnitId=u.id;
   $('reading-body').scrollTop=reader.documentScrollTop;
-  if (reader.intro) {if(voiceState.unitId!==u.id)stopVoice();void playIntro();}
-  else {voiceUnit();playEffects('enter');void backgroundPanel.render({scope:'scene',animate:motion});if(settings.speed&&!instant&&!reader.isDocument)typeStep();else completeText();}
+  if (reader.intro) {if(voiceState.unitId!==u.id)stopVoice();typingSounds.stop();void playIntro();}
+  else {
+    voiceUnit();playEffects('enter');void backgroundPanel.render({scope:'scene',animate:motion});
+    if(animate){if(settings.speechMode==='typing')typingSounds.beginUnit(u,settings.speechScope);else typingSounds.stop();typeStep();}
+    else completeText();
+  }
   preloadAhead();syncMusic();
   save();
 }
@@ -385,17 +483,34 @@ function mentionNode(run) {
     return node;
 }
 // Units of an authored page run together before the current unit.
-function buildText(retainedUnits,currentRuns) {
+function buildText(retainedUnits,currentRuns,animate=false) {
+  clearTimeout(settleTimer);
   $('text').replaceChildren();
   const groups=[...retainedUnits.map(entry=>({runs:entry.runs,retained:true})),{runs:currentRuns,retained:false}];
   textRuns=[];
+  typingGlyphs=[];
   // English sentences on one screen are separated by a space; Chinese ones run together.
   const gap=reader.story?.book.lang==='en'?' ':'';
   groups.forEach((group,k)=>{
     if(k&&gap)$('text').append(document.createTextNode(gap));
     for(const run of group.runs){
-      const node=mentionNode(run);$('text').append(node);
-      textRuns.push({node,glyphs:Array.from(run.text),retained:group.retained});
+      const node=mentionNode(run);
+      const glyphs=Array.from(run.text);
+      const interactive=Boolean(node.onclick);
+      let glyphNodes=null;
+      if(group.retained||!animate) {
+        node.textContent=run.text;
+      } else {
+        glyphNodes=glyphs.map(glyph=>Object.assign(document.createElement('span'),{className:'typing-glyph',textContent:glyph}));
+        node.append(...glyphNodes);
+        if(glyphs.length) {
+          node.classList.add('typing-unrevealed');
+          if(interactive)node.removeAttribute('tabindex');
+        }
+        typingGlyphs.push(...glyphNodes);
+      }
+      $('text').append(node);
+      textRuns.push({node,glyphs,retained:group.retained,interactive,glyphNodes,shown:group.retained?glyphs.length:0});
     }
   });
   $('text').append(advanceHint);
@@ -444,7 +559,7 @@ async function openEnd() {
 function goHome() {
   titleVersion++;titleScreen.cancel();endCard.close();
   readingClock.finish();saveSessions();
-  rememberScroll();const saving=save(true);characterHover.hide();setAuto(false); stopTimers();stopVoice();musicPlayer.play(null);musicPlayer.playAmbience(null);clearNotice();dialogueAvatar.clear();standingStage.clear();
+  rememberScroll();const saving=save(true);characterHover.hide();setAuto(false); stopTimers();stopVoice();typingSounds.stop();musicPlayer.play(null);musicPlayer.playAmbience(null);clearNotice();dialogueAvatar.clear();standingStage.clear();
   $('reader').classList.remove('dialogue-hidden');$('reader').hidden = true; $('welcome').hidden = false;
   void saving.then(refreshShelf);
   void VNTheme.activateDefault();
@@ -482,12 +597,16 @@ const castPanel=createCastPanel({
 });
 // Full-stage panels (cast, gallery) hold typing, auto play and intros while open, and pick them up on closing.
 function pauseForPanel() {
-  characterHover.hide();if(!reader.isDocument)setAuto(false);introVersion++;clearTimeout(timer);clearTimeout(autoTimer);clearTimeout(introTimer);
+  characterHover.hide();if(!reader.isDocument)setAuto(false);introVersion++;clearTimeout(timer);clearTimeout(autoTimer);clearTimeout(introTimer);typingSounds.stop();
 }
 function resumeAfterPanel() {
   if(!reader.story || $('reader').hidden)return;
   if(reader.intro)void playIntro();
-  else if(reader.visible<reader.glyphs.length)timer=setTimeout(typeStep,typingInterval(settings.speed));
+  else if(reader.visible<reader.glyphs.length) {
+    if(settings.speechMode==='typing')typingSounds.syncUnit(reader.story.units[reader.index],settings.speechScope);
+    else typingSounds.stop();
+    timer=setTimeout(typeStep,typingInterval(settings.speed));
+  }
 }
 const galleryPanel=createGalleryPanel({
   getBook:async()=>{
@@ -544,6 +663,7 @@ function importText(text, restored, {backgrounds,characterImages,extra,audio,cre
   const work=prepareReading(text,{complete:previous?.complete!==false});
   const parsed=work.story;
   setAuto(false);reader.load(work,previous);
+  typingSounds.setStory(parsed);
   shelfKey=libraryKey(parsed.book.id);
   if(previous?.savedAt)progressStamps.set(shelfKey,previous.savedAt);
   displayedUnitId=null;
@@ -791,11 +911,22 @@ function applySettings() {
   document.documentElement.style.setProperty('--font-size', settings.font + 'px');
   reader.setSplit(settings.split);
   for (const id of ['font','speed','delay']) $(id).value = settings[id];
-  $('voice').value=settings.voice;$('voice-toggle').setAttribute('aria-pressed',String(settings.voice!=='off'));$('voice-volume').value=settings.voiceVolume;$('voice-rate').value=settings.voiceRate;
+  for (const button of document.querySelectorAll('#speech-mode [data-speech-mode]'))
+    button.setAttribute('aria-pressed', String(button.dataset.speechMode === settings.speechMode));
+  for (const button of document.querySelectorAll('#speech-scope [data-speech-scope]'))
+    button.setAttribute('aria-pressed', String(button.dataset.speechScope === settings.speechScope));
+  $('voice-toggle').setAttribute('aria-pressed', String(settings.speechMode !== 'off'));
+  $('speech-scope-row').hidden = settings.speechMode === 'off';
+  $('typing-volume-row').hidden = settings.speechMode !== 'typing';
+  $('voice-volume-row').hidden = settings.speechMode !== 'voice';
+  $('voice-rate-row').hidden = settings.speechMode !== 'voice';
+  $('typing-volume').value = settings.typingVolume;
+  $('typing-volume-value').textContent = `${settings.typingVolume}%`;
+  $('voice-volume').value=settings.voiceVolume;$('voice-rate').value=settings.voiceRate;
   for(const id of ['master','music'])$(`${id}-volume`).value=settings[`${id}Volume`];
   $('master-volume-value').textContent=`${settings.masterVolume}%`;$('music-volume-value').textContent=`${settings.musicVolume}%`;
   for(const id of ['ambience','effects','ui']){$(`${id}-volume`).value=settings[`${id}Volume`];$(`${id}-volume-value`).textContent=`${settings[`${id}Volume`]}%`;}
-  musicPlayer.setVolumes({master:settings.masterVolume/100,music:settings.musicVolume/100,ambience:settings.ambienceVolume/100,effects:settings.effectsVolume/100,ui:settings.uiVolume/100});
+  musicPlayer.setVolumes({master:settings.masterVolume/100,music:settings.musicVolume/100,ambience:settings.ambienceVolume/100,effects:settings.effectsVolume/100,ui:settings.uiVolume/100,typing:settings.typingVolume/100});
   $('voice-volume-value').textContent=`${settings.voiceVolume}%`;$('voice-rate-value').textContent=`${settings.voiceRate.toFixed(1)}×`;
   for (const button of document.querySelectorAll('#split [data-split]')) button.setAttribute('aria-pressed', String(button.dataset.split === settings.split));
   $('font-value').textContent = settings.font + 'px'; $('delay-value').textContent = t('{n} 秒',{n:settings.delay});
@@ -804,15 +935,32 @@ function applySettings() {
   if (reader.story && !$('reader').hidden) render('settings');
 }
 for (const id of ['font','speed','delay']) $(id).oninput = () => { settings[id] = Number($(id).value); applySettings(); };
-// Turning reading aloud on or off speaks or silences the current line; volume and speed apply from the next line.
-$('voice').onchange=()=>setVoice($('voice').value);
-// The quick switch beside the history turns reading aloud off, or back on to what was last chosen; off asks for nothing.
-function setVoice(value) {
-  settings.voice=value;if(value!=='off')settings.voiceOn=value;
-  stopVoice();applySettings();renderFish();
-  if(reader.story&&!$('reader').hidden&&!reader.intro){voiceUnit();if(reader.textComplete)scheduleAuto();}
+// Switching text audio stops any active speech or typing blip; the quick button restores whichever mode was last active.
+function setSpeechMode(mode, {preview=false}={}) {
+  const changed=settings.speechMode!==mode;
+  settings.speechMode=mode;
+  if(mode!=='off')settings.speechModeOn=mode;
+  stopVoice();
+  typingSounds.stop();
+  applySettings();
+  renderFish();
+  if(mode==='voice'&&reader.story&&!$('reader').hidden&&!reader.intro){voiceUnit();if(reader.textComplete)scheduleAuto();}
+  if(mode==='typing'&&preview&&changed)typingSounds.preview();
 }
-$('voice-toggle').onclick=()=>setVoice(settings.voice==='off'?settings.voiceOn:'off');
+function setSpeechScope(scope) {
+  settings.speechScope=scope;
+  stopVoice();
+  applySettings();
+  renderFish();
+  if(settings.speechMode==='voice'&&reader.story&&!$('reader').hidden&&!reader.intro){voiceUnit();if(reader.textComplete)scheduleAuto();}
+}
+for (const button of document.querySelectorAll('#speech-mode [data-speech-mode]'))
+  button.onclick = () => setSpeechMode(button.dataset.speechMode, {preview: true});
+for (const button of document.querySelectorAll('#speech-scope [data-speech-scope]'))
+  button.onclick = () => setSpeechScope(button.dataset.speechScope);
+$('voice-toggle').onclick=()=>setSpeechMode(settings.speechMode==='off'?settings.speechModeOn:'off');
+$('typing-volume').oninput=()=>{settings.typingVolume=Number($('typing-volume').value);applySettings();};
+$('typing-volume').onchange=()=>{if(settings.speechMode==='typing')typingSounds.preview();};
 $('voice-volume').oninput=()=>{settings.voiceVolume=Number($('voice-volume').value);applySettings();};
 for(const id of ['master','music','ambience','effects','ui'])$(`${id}-volume`).oninput=()=>{settings[`${id}Volume`]=Number($(`${id}-volume`).value);applySettings();};
 $('voice-rate').oninput=()=>{settings.voiceRate=Number($('voice-rate').value);applySettings();};
@@ -825,9 +973,9 @@ function saveTts(service,change) {
 }
 function renderFish() {
   const tts=readerStore.readTts();
-  // The book's voices need keys this browser has not been given.
+  // The book's voices need keys this browser has not been given (shown when reading aloud is chosen).
   const missing=servicesOf(reader.story?.voices).filter(service=>!tts[service].key);
-  $('fish-needed').hidden=!missing.length;
+  $('fish-needed').hidden=settings.speechMode!=='voice'||!missing.length;
   $('fish-needed').textContent=t('这部作品用了 {services} 音色，填入 key 后才能听到',{services:missing.map(service=>SERVICE_NAMES[service]).join('、')});
   for(const service of CLOUD_SERVICES) {
     if(document.activeElement!==$(`${service}-key`))$(`${service}-key`).value=tts[service].key;
@@ -949,7 +1097,7 @@ uiSounds.watch(document.querySelectorAll('dialog'),['open'],dialog=>dialog.open)
 uiSounds.watch([$('reader')],['class','hidden'],node=>!node.hidden&&!node.classList.contains('chrome-hidden'));
 uiSounds.watch([$('reader')],['class'],node=>node.classList.contains('backlog-open'));
 uiSounds.watch([$('chapter-list')],['hidden'],node=>!node.hidden);
-uiSounds.choices('dialog[open] button,#reader-quick button,#chapter-list button,#end-card button',
+uiSounds.choices('dialog[open] button,dialog[open] summary,#reader-quick button,#chapter-list button,#end-card button',
   'dialog[open] input[type=range],dialog[open] input[type=checkbox],dialog[open] select');
 if(languageMenu.language!=='zh')setPlayerLanguage(languageMenu.language);
 applySettings();

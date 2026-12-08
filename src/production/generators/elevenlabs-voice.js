@@ -22,11 +22,14 @@ async function call(key,route,init={}) {
   return response;
 }
 
+const SPEED_MODELS=new Set(['eleven_multilingual_v2','eleven_flash_v2_5']);
+
 /** A line as MP3. @param {string} key @param {{ref:string,text:string,model:string,speed?:number}} line */
 export async function speak(key,{ref,text,model,speed=1}) {
+  const settings=SPEED_MODELS.has(model)?{voice_settings:{speed:Math.min(1.2,Math.max(0.7,speed))}}:{};
   const response=await call(key,`/v1/text-to-speech/${encodeURIComponent(ref)}?output_format=mp3_44100_128`,{method:'POST',
     headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({text,model_id:model,voice_settings:{speed:Math.min(1.2,Math.max(0.7,speed))}})});
+    body:JSON.stringify({text,model_id:model,...settings})});
   return Buffer.from(await response.arrayBuffer());
 }
 

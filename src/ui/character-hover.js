@@ -18,7 +18,8 @@ export function createCharacterHover({getPerson,colorFor,getAnnotation=()=>null,
     const term=anchor.dataset.term?getTerm(anchor.dataset.term):null;
     const note=term?{text:term.summary}:anchor.dataset.annotation?getAnnotation(anchor.dataset.annotation):null;
     const person=note?null:getPerson(anchor.dataset.character);
-    if((!person&&!note) || !anchor.isConnected || anchor.hidden || document.querySelector('dialog[open]')){hide();return;}
+    if((!person&&!note) || !anchor.isConnected || anchor.hidden || anchor.classList.contains('typing-unrevealed')
+      || document.querySelector('dialog[open]')){hide();return;}
     const title=term?term.label:note?anchor.textContent:person.label,body=note?note.text:person.summary || '？？？';
     if(name.textContent!==title)name.textContent=title;
     if(summary.textContent!==body)summary.textContent=body;
@@ -35,7 +36,8 @@ export function createCharacterHover({getPerson,colorFor,getAnnotation=()=>null,
     card.style.top=`${Math.max(margin,Math.min(top,innerHeight-box.height-margin))}px`;
   }
   function show(node) {
-    if(!node?.textContent || (!node.dataset.character&&!node.dataset.annotation&&!node.dataset.term))return;
+    if(!node?.textContent || node.classList.contains('typing-unrevealed')
+      || (!node.dataset.character&&!node.dataset.annotation&&!node.dataset.term))return;
     hide();anchor=node;anchor.setAttribute('aria-describedby',card.id);refresh();
     if(!card.hidden){card.scrollTop=0;onVisibility(true);}
   }
